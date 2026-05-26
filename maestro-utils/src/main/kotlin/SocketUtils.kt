@@ -38,6 +38,23 @@ object SocketUtils {
         throw IllegalStateException("Failed to retrieve an available port")
     }
 
+    fun findAvailablePort(preferredPort: Int): Int {
+        return try {
+            ServerSocket(preferredPort).use { it.localPort }
+        } catch (e: Exception) {
+            try {
+                nextFreePort(preferredPort + 1, preferredPort + 500)
+            } catch (e2: Exception) {
+                throw IllegalStateException(
+                    "No available port found in range $preferredPort-${preferredPort + 500}. " +
+                        "All ports are in use by other Maestro sessions or other processes. " +
+                        "Stop unused Maestro sessions or specify a port manually with --port.",
+                    e2
+                )
+            }
+        }
+    }
+
     fun localIp(): String {
         return NetworkInterface.getNetworkInterfaces()
             .toList()

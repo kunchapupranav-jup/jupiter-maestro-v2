@@ -20,7 +20,8 @@
 package maestro.orchestra.yaml
 
 import com.fasterxml.jackson.annotation.JsonIgnore
-import maestro.device.DeviceOrientation
+import com.fasterxml.jackson.core.JsonLocation
+import maestro.DeviceOrientation
 import maestro.KeyCode
 import maestro.Point
 import maestro.TapRepeat
@@ -61,7 +62,6 @@ import maestro.orchestra.SetAirplaneModeCommand
 import maestro.orchestra.SetLocationCommand
 import maestro.orchestra.SetOrientationCommand
 import maestro.orchestra.SetPermissionsCommand
-import maestro.orchestra.SourceInfo
 import maestro.orchestra.StartRecordingCommand
 import maestro.orchestra.StopAppCommand
 import maestro.orchestra.StopRecordingCommand
@@ -84,7 +84,7 @@ import kotlin.io.path.readText
 
 class ToCommandsException(
     override val cause: Throwable,
-    val sourceInfo: SourceInfo,
+    val location: JsonLocation,
 ) : RuntimeException(cause)
 
 data class YamlFluentCommand(
@@ -141,14 +141,14 @@ data class YamlFluentCommand(
     val setAirplaneMode: YamlSetAirplaneMode? = null,
     val toggleAirplaneMode: YamlToggleAirplaneMode? = null,
     val retry: YamlRetryCommand? = null,
-    @JsonIgnore val _sourceInfo: SourceInfo,
+    @JsonIgnore val _location: JsonLocation,
 ) {
 
     fun toCommands(flowPath: Path, appId: String): List<MaestroCommand> {
         return try {
-            _toCommands(flowPath, appId).map { it.copy(sourceInfo = _sourceInfo) }
+            _toCommands(flowPath, appId)
         } catch (e: Throwable) {
-            throw ToCommandsException(e, _sourceInfo)
+            throw ToCommandsException(e, _location)
         }
     }
 
@@ -232,8 +232,7 @@ data class YamlFluentCommand(
                         thresholdPercentage = assertScreenshot.thresholdPercentage,
                         cropOn = assertScreenshot.cropOn?.let { toElementSelector(it) },
                         optional = assertScreenshot.optional,
-                        label = assertScreenshot.label,
-                        flowPath = flowPath.parent,
+                        label = assertScreenshot.label
                     )
                 )
             )
@@ -372,8 +371,7 @@ data class YamlFluentCommand(
             setOrientation != null -> listOf(
                 MaestroCommand(
                     SetOrientationCommand(
-                        orientation = DeviceOrientation.getByName(setOrientation.orientation)?.name
-                            ?: setOrientation.orientation,
+                        orientation = DeviceOrientation.getByName(setOrientation.orientation) ?: throw SyntaxError("Unknown orientation: $setOrientation"),
                         label = setOrientation.label,
                         optional = setOrientation.optional,
                     )
@@ -405,8 +403,7 @@ data class YamlFluentCommand(
                         RunScriptCommand(
                             script = scriptPath.readText(),
                             env = runScript.env,
-                            sourceDescription = runScript.file,
-                            scriptDir = scriptPath.parent?.toString(),
+                            sourceDescription = scriptPath.toString(),
                             condition = runScript.`when`?.toCondition(),
                             label = runScript.label,
                             optional = runScript.optional,
@@ -498,7 +495,7 @@ data class YamlFluentCommand(
             val resolvedPath = if (path.isAbsolute) {
                 path
             } else {
-                flowPath.resolveSibling(path).toAbsolutePath().normalize()
+                flowPath.resolveSibling(path).toAbsolutePath()
             }
             if (!resolvedPath.exists()) {
                 throw MediaFileNotFound("Media file at $path in flow file: $flowPath not found", path)
@@ -686,9 +683,9 @@ data class YamlFluentCommand(
         val resolvedPath = if (path.isAbsolute) {
             path
         } else {
-            flowPath.resolveSibling(path).toAbsolutePath().normalize()
+            flowPath.resolveSibling(path).toAbsolutePath()
         }
-        if (resolvedPath.equals(flowPath.toAbsolutePath().normalize())) {
+        if (resolvedPath.equals(flowPath.toAbsolutePath())) {
             throw InvalidFlowFile(
                 "Referenced Flow file can't be the same as the main Flow file: ${resolvedPath.toUri()}",
                 resolvedPath

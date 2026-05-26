@@ -23,8 +23,7 @@ import io.ktor.util.encodeBase64
 import maestro.device.Device
 import maestro.device.Platform
 import maestro.cli.runner.CommandState
-import maestro.orchestra.debug.CommandStatus
-import maestro.device.DeviceSpec
+import maestro.cli.runner.CommandStatus
 import maestro.orchestra.AssertWithAICommand
 import maestro.orchestra.ElementSelector
 import maestro.orchestra.LaunchAppCommand
@@ -282,13 +281,7 @@ fun main() {
     view.setState(
         UiState.Running(
             flowName = "Flow for playing around",
-            device = Device.Connected(
-                instanceId = "device",
-                deviceSpec = DeviceSpec.Android.DEFAULT,
-                description = "description",
-                platform = Platform.ANDROID,
-                deviceType = Device.DeviceType.EMULATOR
-            ),
+            device = Device.Connected("device", "description", Platform.ANDROID, Device.DeviceType.EMULATOR),
             onFlowStartCommands = listOf(),
             onFlowCompleteCommands = listOf(),
             commands = listOf(

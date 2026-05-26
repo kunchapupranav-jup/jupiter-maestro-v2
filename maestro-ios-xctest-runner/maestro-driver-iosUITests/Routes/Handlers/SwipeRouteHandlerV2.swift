@@ -44,7 +44,7 @@ struct SwipeRouteHandlerV2: HTTPHandler {
 
         let eventTarget = EventTarget()
         try await eventTarget.dispatchEvent(description: description) {
-            EventRecord(orientation: ScreenSizeHelper.currentInterfaceOrientation())
+            EventRecord(orientation: .portrait)
                 .addSwipeEvent(
                     start: startPoint,
                     end: endPoint,

@@ -11,14 +11,15 @@ import maestro.Maestro
 import maestro.MaestroException
 import maestro.device.Device
 import maestro.cli.report.FlowAIOutput
+import maestro.cli.report.FlowDebugOutput
 import maestro.cli.report.TestDebugReporter
 import maestro.cli.runner.resultview.AnsiResultView
 import maestro.cli.runner.resultview.ResultView
 import maestro.cli.runner.resultview.UiState
+import maestro.cli.util.EnvUtils
 import maestro.cli.util.PrintUtils
 import maestro.cli.view.ErrorViewUtils
 import maestro.orchestra.MaestroCommand
-import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.util.Env.withEnv
 import maestro.orchestra.util.Env.withDefaultEnvVars
 import maestro.orchestra.util.Env.withInjectedShellEnvVars
@@ -128,7 +129,7 @@ object TestRunner {
         testOutputDir: Path?,
         deviceId: String?,
     ): Nothing {
-        val resultView = AnsiResultView("> Press [ENTER] to restart the Flow\n\n")
+        val resultView = AnsiResultView("> Press [ENTER] to restart the Flow\n\n", useEmojis = !EnvUtils.isWindows())
 
         val fileWatcher = FileWatcher()
 
@@ -205,7 +206,7 @@ object TestRunner {
             logger.error("Failed to run flow", e)
             val message = ErrorViewUtils.exceptionToMessage(e)
 
-            if (!runBlocking { maestro.isShutDown() }) {
+            if (!maestro.isShutDown()) {
                 view.setState(
                     UiState.Error(
                         message = message

@@ -53,10 +53,22 @@ class ScreenshotUtils {
                         }
                     }
                     latestHierarchy = hierarchyAfter
+                    MaestroTimer.sleep(MaestroTimer.Reason.WAIT_TO_SETTLE, 50)
                 } while (System.currentTimeMillis() < endTime)
             } else {
                 latestHierarchy = initialHierarchy ?: viewHierarchy(driver)
-                repeat(10) {
+                // First quick check — if hierarchy is already stable, return immediately
+                val firstCheck = viewHierarchy(driver)
+                if (latestHierarchy == firstCheck) {
+                    val isLoading = latestHierarchy.root.attributes.getOrDefault("is-loading", "false").toBoolean()
+                    if (!isLoading) {
+                        return firstCheck
+                    }
+                }
+                latestHierarchy = firstCheck
+                // If not stable yet, poll a few more times
+                repeat(4) {
+                    MaestroTimer.sleep(MaestroTimer.Reason.WAIT_TO_SETTLE, 50)
                     val hierarchyAfter = viewHierarchy(driver)
                     if (latestHierarchy == hierarchyAfter) {
                         val isLoading = latestHierarchy.root.attributes.getOrDefault("is-loading", "false").toBoolean()
@@ -65,8 +77,6 @@ class ScreenshotUtils {
                         }
                     }
                     latestHierarchy = hierarchyAfter
-
-                    MaestroTimer.sleep(MaestroTimer.Reason.WAIT_TO_SETTLE, 200)
                 }
             }
 

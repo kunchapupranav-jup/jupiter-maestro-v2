@@ -25,7 +25,7 @@ import dadb.AdbShellPacket
 import dadb.AdbShellResponse
 import dadb.AdbShellStream
 import dadb.Dadb
-import io.grpc.okhttp.OkHttpChannelBuilder
+import io.grpc.ManagedChannelBuilder
 import io.grpc.Metadata
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
@@ -33,17 +33,15 @@ import maestro.*
 import maestro.MaestroDriverStartupException.AndroidDriverTimeoutException
 import maestro.MaestroDriverStartupException.AndroidInstrumentationSetupFailure
 import maestro.UiElement.Companion.toUiElementOrNull
-import maestro.android.AdbSocketFactory
 import maestro.android.AndroidAppFiles
 import maestro.android.AndroidLaunchArguments.toAndroidLaunchArguments
 import maestro.android.chromedevtools.AndroidWebViewHierarchyClient
-import maestro.device.DeviceOrientation
-import maestro.device.Platform
 import maestro.utils.BlockingStreamObserver
 import maestro.utils.MaestroTimer
 import maestro.utils.Metrics
 import maestro.utils.MetricsProvider
 import maestro.utils.ScreenshotUtils
+import maestro.utils.SocketUtils
 import maestro.utils.StringUtils.toRegexSafe
 import maestro_android.*
 import net.dongliu.apk.parser.ApkFile
@@ -71,14 +69,14 @@ class AndroidDriver(
     private val reinstallDriver: Boolean = true,
     private val metricsProvider: Metrics = MetricsProvider.getInstance(),
     ) : Driver {
+    private var portForwarder: AutoCloseable? = null
     private var open = false
-    private val hostPort: Int = hostPort ?: DefaultDriverHostPort
+    private val hostPort: Int = hostPort ?: SocketUtils.findAvailablePort(DefaultDriverHostPort)
 
     private val metrics = metricsProvider.withPrefix("maestro.driver").withTags(mapOf("platform" to "android", "emulatorName" to emulatorName))
 
-    private val channel = OkHttpChannelBuilder.forAddress("localhost", this.hostPort)
+    private val channel = ManagedChannelBuilder.forAddress("127.0.0.1", this.hostPort)
         .usePlaintext()
-        .socketFactory(AdbSocketFactory { _, port -> dadb.open("tcp:$port") })
         .keepAliveTime(2, TimeUnit.MINUTES)
         .keepAliveTimeout(20, TimeUnit.SECONDS)
         .keepAliveWithoutCalls(true)
@@ -101,7 +99,22 @@ class AndroidDriver(
     }
 
     override fun open() {
-        installMaestroApks()
+        allocateForwarder()
+
+        if (!isMaestroDriverInstalled()) {
+            LOGGER.info("Maestro driver not installed, installing APKs")
+            installMaestroApks()
+        } else if (reinstallDriver) {
+            LOGGER.info("Maestro driver already installed, skipping reinstallation")
+        } else {
+            LOGGER.info("Maestro driver already installed, skipping reinstallation (--no-reinstall-driver)")
+        }
+
+        // Kill any stale instrumentation left from a previous session on this device.
+        // The background process (`am instrument ... &`) survives shell close and would
+        // otherwise conflict with or slow down the new session start.
+        runCatching { shell("am force-stop dev.mobile.maestro.test") }
+
         startInstrumentationSession(hostPort)
 
         try {
@@ -109,6 +122,20 @@ class AndroidDriver(
         } catch (ignored: InterruptedException) {
             instrumentationSession?.close()
             return
+        }
+    }
+
+    private fun isMaestroDriverInstalled(): Boolean {
+        return try {
+            // Single ADB round-trip: "dev.mobile.maestro" substring matches both packages
+            val output = shell("pm list packages --user 0 dev.mobile.maestro")
+            val packages = output.lines()
+                .filter { it.startsWith("package:") }
+                .map { it.removePrefix("package:").trim() }
+                .toSet()
+            "dev.mobile.maestro" in packages && "dev.mobile.maestro.test" in packages
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -139,14 +166,25 @@ class AndroidDriver(
         throw AndroidInstrumentationSetupFailure("Maestro instrumentation could not be initialized")
     }
 
-    private fun getDeviceApiLevel(): Int {
+    private val cachedApiLevel: Int by lazy {
         val response = dadb.openShell("getprop ro.build.version.sdk").readAll()
         if (response.exitCode != 0) {
             throw IOException("Failed to get device API level: ${response.errorOutput}")
         }
-        return response.output.trim().toIntOrNull() ?: throw IOException("Invalid API level: ${response.output}")
+        response.output.trim().toIntOrNull() ?: throw IOException("Invalid API level: ${response.output}")
     }
 
+    private fun getDeviceApiLevel(): Int = cachedApiLevel
+
+
+    private fun allocateForwarder() {
+        portForwarder?.close()
+
+        portForwarder = dadb.tcpForward(
+            hostPort,
+            hostPort
+        )
+    }
 
     private fun awaitLaunch() {
         val startTime = System.currentTimeMillis()
@@ -156,7 +194,7 @@ class AndroidDriver(
                 dadb.open("tcp:$hostPort").close()
                 return
             }
-            Thread.sleep(100)
+            Thread.sleep(50)
         }
 
         throw AndroidDriverTimeoutException("Maestro Android driver did not start up in time  ---  emulator [ ${emulatorName} ] & port  [ dadb.open( tcp:${hostPort} ) ]")
@@ -171,14 +209,17 @@ class AndroidDriver(
             isLocationMocked = false
         }
 
-        LOGGER.info("[Start] Uninstall driver from device")
-        if (reinstallDriver) {
-            uninstallMaestroDriverApp()
-        }
-        if (reinstallDriver) {
-            uninstallMaestroServerApp()
-        }
-        LOGGER.info("[Done] Uninstall driver from device")
+        LOGGER.info("[Start] close port forwarder")
+        portForwarder?.close()
+        LOGGER.info("[Done] close port forwarder")
+
+        // Skip uninstalling APKs — they are left on device so the next run can skip
+        // reinstallation (isMaestroDriverInstalled() fast-path in open()).
+        // Uninstall only if the caller explicitly needs a forced clean slate.
+        LOGGER.info("[Skip] Uninstall driver from device (keeping APKs for faster next launch)")
+
+        // Kill the background instrumentation process that outlives the shell stream.
+        runCatching { shell("am force-stop dev.mobile.maestro.test") }
 
         LOGGER.info("[Start] Close instrumentation session")
         instrumentationSession?.close()
@@ -197,7 +238,7 @@ class AndroidDriver(
     }
 
     override fun deviceInfo(): DeviceInfo {
-        return runDeviceCall("deviceInfo") {
+        return runDeviceCall {
             val response = blockingStubWithTimeout.deviceInfo(deviceInfoRequest {})
 
             DeviceInfo(
@@ -223,7 +264,7 @@ class AndroidDriver(
             }
 
             val arguments = launchArguments.toAndroidLaunchArguments()
-            runDeviceCall("launchApp") {
+            runDeviceCall {
                 blockingStubWithTimeout.launchApp(
                     launchAppRequest {
                         this.packageName = appId
@@ -264,7 +305,7 @@ class AndroidDriver(
 
     override fun tap(point: Point) {
         metrics.measured("operation", mapOf("command" to "tap")) {
-            runDeviceCall("tap") {
+            runDeviceCall {
                 blockingStubWithTimeout.tap(
                     tapRequest {
                         x = point.x
@@ -524,7 +565,7 @@ class AndroidDriver(
 
     override fun takeScreenshot(out: Sink, compressed: Boolean) {
         metrics.measured("operation", mapOf("command" to "takeScreenshot", "compressed" to compressed.toString())) {
-            runDeviceCall("takeScreenshot") {
+            runDeviceCall {
                 val response = blockingStubWithTimeout.screenshot(screenshotRequest {})
                 out.buffer().use {
                     it.write(response.bytes.toByteArray())
@@ -564,7 +605,7 @@ class AndroidDriver(
 
     override fun inputText(text: String) {
         metrics.measured("operation", mapOf("command" to "inputText")) {
-            runDeviceCall("inputText") {
+            runDeviceCall {
                 blockingStubWithTimeout.inputText(inputTextRequest {
                     this.text = text
                 }) ?: throw IllegalStateException("Input Response can't be null")
@@ -667,7 +708,7 @@ class AndroidDriver(
                 shell("pm grant dev.mobile.maestro android.permission.ACCESS_FINE_LOCATION")
                 shell("pm grant dev.mobile.maestro android.permission.ACCESS_COARSE_LOCATION")
                 shell("appops set dev.mobile.maestro android:mock_location allow")
-                runDeviceCall("enableMockLocationProviders") {
+                runDeviceCall {
                     blockingStubWithTimeout.enableMockLocationProviders(emptyRequest {  })
                 }
                 LOGGER.info("[Done] Setting up for mocking location $latitude, $longitude")
@@ -675,7 +716,7 @@ class AndroidDriver(
                 isLocationMocked = true
             }
 
-            runDeviceCall("setLocation") {
+            runDeviceCall {
                 blockingStubWithTimeout.setLocation(
                     setLocationRequest {
                         this.latitude = latitude
@@ -700,7 +741,7 @@ class AndroidDriver(
 
     override fun eraseText(charactersToErase: Int) {
         metrics.measured("operation", mapOf("command" to "eraseText", "charactersToErase" to charactersToErase.toString())) {
-            runDeviceCall("eraseText") {
+            runDeviceCall {
                 blockingStubWithTimeout.eraseAllText(
                     eraseAllTextRequest {
                         this.charactersToErase = charactersToErase
@@ -751,15 +792,20 @@ class AndroidDriver(
         val endTime = System.currentTimeMillis() + WINDOW_UPDATE_TIMEOUT_MS
         var hierarchy: ViewHierarchy? = null
         do {
-            runDeviceCall("isWindowUpdating") {
+            runDeviceCall {
                 val windowUpdating = blockingStubWithTimeout.isWindowUpdating(checkWindowUpdatingRequest {
                     this.appId = appId
                 }).isWindowUpdating
 
                 if (windowUpdating) {
                     hierarchy = ScreenshotUtils.waitForAppToSettle(initialHierarchy, this, timeoutMs)
+                } else {
+                    // Window is not updating — no need to keep polling
+                    hierarchy = initialHierarchy ?: ScreenshotUtils.waitForAppToSettle(null, this, timeoutMs)
+                    return@runDeviceCall
                 }
             }
+            if (hierarchy != null && hierarchy != initialHierarchy) break
         } while (System.currentTimeMillis() < endTime)
 
         return hierarchy ?: ScreenshotUtils.waitForAppToSettle(initialHierarchy, this)
@@ -787,8 +833,9 @@ class AndroidDriver(
             }
 
             mutable.forEach { permission ->
+                val permissionValue = translatePermissionValue(permission.value)
                 translatePermissionName(permission.key).forEach { permissionName ->
-                    setPermissionInternal(appId, permissionName, permission.value)
+                    setPermissionInternal(appId, permissionName, permissionValue)
                 }
             }
         }
@@ -913,23 +960,15 @@ class AndroidDriver(
         if (permissionsResult.isSuccess) {
             permissionsResult.getOrNull()?.let {
                 it.forEach { permission ->
-                    setPermissionInternal(appId, permission, permissionValue)
+                    setPermissionInternal(appId, permission, translatePermissionValue(permissionValue))
                 }
             }
         }
     }
 
-    private val appOpsPermissions = setOf(
-        "android.permission.MANAGE_EXTERNAL_STORAGE"
-    )
-
-    private fun setPermissionInternal(appId: String, permission: String, rawValue: String) {
+    private fun setPermissionInternal(appId: String, permission: String, permissionValue: String) {
         try {
-            if (permission in appOpsPermissions) {
-                setAppOp(appId, permission, rawValue)
-            } else {
-                shell("pm ${translatePermissionValue(rawValue)} $appId $permission")
-            }
+            shell("pm $permissionValue $appId $permission")
         } catch (exception: Exception) {
             // Ignore if it's something that the user doesn't have control over (e.g. you can't grant / deny INTERNET)
             if (exception.message?.contains("is not a changeable permission type") == false) {
@@ -941,41 +980,40 @@ class AndroidDriver(
         }
     }
 
-    private fun setAppOp(appId: String, op: String, rawValue: String) {
-        // appops uses the bare operation name (e.g. MANAGE_EXTERNAL_STORAGE), not the full permission string
-        val opName = op.removePrefix("android.permission.")
-
-        val appOpsValue = when (rawValue) {
-            "allow" -> "allow"
-            "deny" -> "deny"
-            else -> "default" // "unset" resets to system default
-        }
-
-        shell("appops set --uid $appId $opName $appOpsValue")
-    }
-
     private fun translatePermissionName(name: String): List<String> {
         return when (name) {
-            "bluetooth" -> listOf(
-                "android.permission.BLUETOOTH_CONNECT",
-                "android.permission.BLUETOOTH_SCAN",
-            )
-
-            "calendar" -> listOf(
-                "android.permission.WRITE_CALENDAR",
-                "android.permission.READ_CALENDAR"
+            "location" -> listOf(
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION",
             )
 
             "camera" -> listOf("android.permission.CAMERA")
-
             "contacts" -> listOf(
                 "android.permission.READ_CONTACTS",
                 "android.permission.WRITE_CONTACTS"
             )
 
-            "location" -> listOf(
-                "android.permission.ACCESS_FINE_LOCATION",
-                "android.permission.ACCESS_COARSE_LOCATION",
+            "phone" -> listOf(
+                "android.permission.CALL_PHONE",
+                "android.permission.ANSWER_PHONE_CALLS",
+            )
+
+            "microphone" -> listOf(
+                "android.permission.RECORD_AUDIO"
+            )
+
+            "bluetooth" -> listOf(
+                "android.permission.BLUETOOTH_CONNECT",
+                "android.permission.BLUETOOTH_SCAN",
+            )
+
+            "storage" -> listOf(
+                "android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.READ_EXTERNAL_STORAGE"
+            )
+
+            "notifications" -> listOf(
+                "android.permission.POST_NOTIFICATIONS"
             )
 
             "medialibrary" -> listOf(
@@ -986,28 +1024,15 @@ class AndroidDriver(
                 "android.permission.READ_MEDIA_VIDEO"
             )
 
-            "microphone" -> listOf(
-                "android.permission.RECORD_AUDIO"
-            )
-
-            "notifications" -> listOf(
-                "android.permission.POST_NOTIFICATIONS"
-            )
-
-            "phone" -> listOf(
-                "android.permission.CALL_PHONE",
-                "android.permission.ANSWER_PHONE_CALLS",
+            "calendar" -> listOf(
+                "android.permission.WRITE_CALENDAR",
+                "android.permission.READ_CALENDAR"
             )
 
             "sms" -> listOf(
                 "android.permission.READ_SMS",
                 "android.permission.RECEIVE_SMS",
                 "android.permission.SEND_SMS"
-            )
-
-            "storage" -> listOf(
-                "android.permission.WRITE_EXTERNAL_STORAGE",
-                "android.permission.READ_EXTERNAL_STORAGE"
             )
 
             else -> listOf(name.replace("[^A-Za-z0-9._]+".toRegex(), ""))
@@ -1268,22 +1293,22 @@ class AndroidDriver(
         }
     }
 
-    private fun <T> runDeviceCall(callName: String, call: () -> T): T {
+    private fun <T> runDeviceCall(call: () -> T): T {
         return try {
             call()
         } catch (throwable: StatusRuntimeException) {
             val status = Status.fromThrowable(throwable)
             when (status.code) {
                 Status.Code.DEADLINE_EXCEEDED -> {
-                    LOGGER.error("$callName call failed on android with $status", throwable)
+                    LOGGER.error("Device call failed on android with $status", throwable)
                     throw throwable
                 }
                 Status.Code.UNAVAILABLE -> {
                     if (throwable.cause is IOException || throwable.message?.contains("io exception", ignoreCase = true) == true) {
-                        LOGGER.error("Not able to reach the gRPC server while processing $callName command")
+                        LOGGER.error("Not able to reach the gRPC server while doing android device call")
                         throw throwable
                     } else {
-                        LOGGER.error("Received UNAVAILABLE status with message: ${throwable.message} while processing $callName command", throwable)
+                        LOGGER.error("Received UNAVAILABLE status with message: ${throwable.message} while doing android device call", throwable)
                         throw throwable
                     }
                 }
@@ -1292,11 +1317,11 @@ class AndroidDriver(
                     val errorType = trailers?.get(ERROR_TYPE_KEY)
                     val errorMsg = trailers?.get(ERROR_MSG_KEY)
                     val errorCause = trailers?.get(ERROR_CAUSE_KEY)
-                    LOGGER.error("$callName call failed: type=$errorType, message=$errorMsg, cause=$errorCause", throwable)
+                    LOGGER.error("Device call failed: type=$errorType, message=$errorMsg, cause=$errorCause", throwable)
                     throw throwable.cause ?: throwable
                 }
                 else -> {
-                    LOGGER.error("Unexpected error during $callName: ${status.code} - ${throwable.message} and cause ${throwable.cause}", throwable)
+                    LOGGER.error("Unexpected error: ${status.code} - ${throwable.message} and cause ${throwable.cause} while doing android device call", throwable)
                     throw throwable
                 }
             }
@@ -1308,7 +1333,7 @@ class AndroidDriver(
 
         private const val SERVER_LAUNCH_TIMEOUT_MS = 15000L
         private const val MAESTRO_DRIVER_STARTUP_TIMEOUT = "MAESTRO_DRIVER_STARTUP_TIMEOUT"
-        private const val WINDOW_UPDATE_TIMEOUT_MS = 750
+        private const val WINDOW_UPDATE_TIMEOUT_MS = 300
 
         private val REGEX_OPTIONS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE)
 

@@ -11,7 +11,8 @@ import java.util.concurrent.Callable
     name = "check-syntax",
     description = [
         "Check syntax of Maestro code"
-    ]
+    ],
+    hidden = true
 )
 class CheckSyntaxCommand : Callable<Int> {
 
@@ -30,8 +31,7 @@ class CheckSyntaxCommand : Callable<Int> {
         }
         if (maestroCode.isBlank()) throw CliError("Maestro code is empty.")
         try {
-            val flowPath = if (file.path == "-") null else file.toPath()
-            YamlCommandReader.checkSyntax(maestroCode, flowPath)
+            YamlCommandReader.checkSyntax(maestroCode)
             println("OK")
         } catch (e: SyntaxError) {
             throw CliError(e.message)

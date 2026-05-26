@@ -1,7 +1,7 @@
 package maestro.orchestra.yaml
 
 data class YamlWaitForAnimationToEndCommand(
-    val timeout: String? = null,
+    val timeout: Long?,
     val label: String? = null,
     val optional: Boolean = false,
 )

@@ -1,9 +1,14 @@
-Invalid Command: invalidCommand at /tmp/WorkspaceExecutionPlannerErrorsTest_workspace/workspace/subflow/SubFlow.yaml:3:3
+> Invalid Command: invalidCommand
 
-       1 | appId: com.example
-       2 | ---
-  >    3 | - invalidCommand
-             ^
-
-  `invalidCommand` is not a valid command.
-  See: https://docs.maestro.dev/api-reference/commands
+/tmp/WorkspaceExecutionPlannerErrorsTest_workspace/workspace/./subflow/SubFlow.yaml:3
+╭───────────────────────────────────────────────────────╮
+│ 1 | appId: com.example                                │
+│ 2 | ---                                               │
+│ 3 | - invalidCommand                                  │
+│                     ^                                 │
+│ ╭───────────────────────────────────────────────────╮ │
+│ │ `invalidCommand` is not a valid command.          │ │
+│ │                                                   │ │
+│ │ > https://docs.maestro.dev/api-reference/commands │ │
+│ ╰───────────────────────────────────────────────────╯ │
+╰───────────────────────────────────────────────────────╯

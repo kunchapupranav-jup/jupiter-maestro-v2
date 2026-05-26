@@ -46,14 +46,10 @@ object WorkspaceExecutionPlanner {
 
         val (files, directories) = input.partition { it.isRegularFile() }
 
-        // Resolve config path before filtering, so auto-discovered configs are also excluded
-        val resolvedConfigPath = config?.absolute()
-            ?: directories.firstNotNullOfOrNull { findConfigFile(it) }
-
-        val flowFiles = files.filter { isFlowFile(it, resolvedConfigPath) }
+        val flowFiles = files.filter { isFlowFile(it, config) }
         val flowFilesInDirs: List<Path> = directories.flatMap { dir -> Files
             .walk(dir)
-            .filter { isFlowFile(it, resolvedConfigPath) }
+            .filter { isFlowFile(it, config) }
             .toList()
         }
         if (flowFilesInDirs.isEmpty() && flowFiles.isEmpty()) {
@@ -65,8 +61,10 @@ object WorkspaceExecutionPlanner {
         // Filter flows based on flows config
 
         val workspaceConfig =
-            if (resolvedConfigPath != null) YamlCommandReader.readWorkspaceConfig(resolvedConfigPath)
-            else WorkspaceConfig()
+            if (config != null) YamlCommandReader.readWorkspaceConfig(config.absolute())
+            else directories.firstNotNullOfOrNull { findConfigFile(it) }
+                ?.let { YamlCommandReader.readWorkspaceConfig(it) }
+                ?: WorkspaceConfig()
 
         val globs = workspaceConfig.flows ?: listOf("*")
 

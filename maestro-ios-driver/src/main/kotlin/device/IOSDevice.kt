@@ -118,7 +118,7 @@ interface IOSDevice : AutoCloseable {
      *
      * @param out - output sink
      */
-    fun startScreenRecording(out: Sink): IOSScreenRecording
+    fun startScreenRecording(out: Sink): Result<IOSScreenRecording, Throwable>
 
     /**
      * Sets the geolocation

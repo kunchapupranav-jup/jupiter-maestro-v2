@@ -9,9 +9,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import dadb.Dadb
 import maestro.Maestro
 import maestro.TreeNode
-import maestro.android.AdbSocketFactory
 import maestro.utils.HttpClient
-import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -70,22 +68,12 @@ private data class DevToolsResponse<T>(
     val result: T,
 )
 
-// `getByAddress(hostname, bytes)` preserves the hostname through OkHttp's
-// `InetSocketAddress`, so `AdbSocketFactory` opens `localabstract:<webview-socket>`
-// instead of `localabstract:localhost` (which `getLoopbackAddress()` would yield).
-internal class DummyDns : Dns {
-    override fun lookup(hostname: String) = listOf(
-        java.net.InetAddress.getByAddress(hostname, byteArrayOf(127, 0, 0, 1))
-    )
-}
-
 class DadbChromeDevToolsClient(private val dadb: Dadb): Closeable {
 
     private val json = jacksonObjectMapper().configure(FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     private val okhttp = HttpClient.build("DadbChromeDevToolsClient").newBuilder()
-        .socketFactory(AdbSocketFactory { host, _ -> dadb.open("localabstract:$host") })
-        .dns(DummyDns())
+        .dadb(dadb)
         .build()
 
     private val script = Maestro::class.java.getResourceAsStream("/maestro-web.js")?.let {
@@ -131,7 +119,7 @@ class DadbChromeDevToolsClient(private val dadb: Dadb): Closeable {
     fun <T> makeRequest(resultTypeReference: TypeReference<T>, socketName: String, webSocketDebuggerUrl: String, method: String, params: Any?): T {
         val request = json.writeValueAsString(mapOf("id" to 1, "method" to method, "params" to params))
         val url = webSocketDebuggerUrl.replace("ws", "http").toHttpUrl().newBuilder()
-            .host(socketName)
+            .host("localabstract.$socketName.adb")
             .build()
         val response = makeSingleWebsocketRequest(url, request)
         return try {
@@ -166,8 +154,8 @@ class DadbChromeDevToolsClient(private val dadb: Dadb): Closeable {
         )
         ws.send(message)
         val response = try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (_: TimeoutException) {
+            future.get(5000, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
             throw TimeoutException("Timed out waiting for websocket response")
         } catch (e: ExecutionException) {
             throw e.cause ?: e
@@ -177,7 +165,7 @@ class DadbChromeDevToolsClient(private val dadb: Dadb): Closeable {
     }
 
     private fun getWebViewInfos(socketName: String): List<WebViewInfo> {
-        val url = "http://$socketName/json"
+        val url = "http://localabstract.$socketName.adb/json"
 
         val call = okhttp.newCall(Request.Builder()
             .url(url)

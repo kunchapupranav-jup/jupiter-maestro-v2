@@ -30,9 +30,8 @@ object DebugLogStore {
     init {
         val dateFormatter = DateTimeFormatter.ofPattern(LOG_DIR_DATE_FORMAT)
         val date = dateFormatter.format(LocalDateTime.now())
-        val pid = java.lang.management.ManagementFactory.getRuntimeMXBean().name.split("@")[0]
 
-        currentRunLogDirectory = File(logDirectory, "${date}_$pid")
+        currentRunLogDirectory = File(logDirectory, date)
         currentRunLogDirectory.mkdirs()
         removeOldLogs(logDirectory)
 

@@ -19,7 +19,6 @@
 
 package maestro
 
-import kotlinx.coroutines.runBlocking
 import maestro.UiElement.Companion.toUiElement
 import maestro.UiElement.Companion.toUiElementOrNull
 import kotlin.math.abs
@@ -53,6 +52,10 @@ object Filters {
 
     fun ElementLookupPredicate.asFilter(): ElementFilter = { nodes ->
         nodes.filter { this(it) }
+    }
+
+    fun nonClickable(): ElementFilter {
+        return { nodes -> nodes.filter { it.clickable == false } }
     }
 
     fun textMatches(regex: Regex): ElementFilter {
@@ -182,12 +185,11 @@ object Filters {
         }
     }
 
-    fun containsChild(childFilter: ElementFilter): ElementFilter {
-        return { nodes ->
-            val matchingChildren = childFilter(nodes).toSet()
-            nodes.filter { node ->
-                node.children.any { child -> matchingChildren.contains(child) }
-            }
+    fun containsChild(other: UiElement): ElementLookupPredicate {
+        val otherNode = other.treeNode
+        return {
+            it.children
+                .any { child -> child == otherNode }
         }
     }
 
@@ -270,25 +272,49 @@ object Filters {
 
     fun deepestMatchingElement(filter: ElementFilter): ElementFilter {
         return { nodes ->
-            nodes.flatMap { node ->
-                val matchingChildren = deepestMatchingElement(filter)(node.children)
-                if (matchingChildren.isNotEmpty()) {
-                    matchingChildren
-                } else if (filter(listOf(node)).isNotEmpty()) {
-                    listOf(node)
+            deepestMatchingWithClickableAncestors(filter, nodes, clickableAncestor = null)
+                .distinct()
+        }
+    }
+
+    /**
+     * Recursively finds the deepest matching elements. When the deepest match is not
+     * clickable, also includes the nearest clickable ancestor so that [clickableFirst]
+     * can prefer the interactive element. This prevents taps from landing on non-clickable
+     * TextViews nested inside clickable Buttons.
+     */
+    private fun deepestMatchingWithClickableAncestors(
+        filter: ElementFilter,
+        nodes: List<TreeNode>,
+        clickableAncestor: TreeNode?
+    ): List<TreeNode> {
+        return nodes.flatMap { node ->
+            val currentClickableAncestor = if (node.clickable == true) node else clickableAncestor
+            val matchingChildren = deepestMatchingWithClickableAncestors(
+                filter, node.children, currentClickableAncestor
+            )
+            if (matchingChildren.isNotEmpty()) {
+                matchingChildren
+            } else if (filter(listOf(node)).isNotEmpty()) {
+                if (node.clickable != true && currentClickableAncestor != null) {
+                    // Include both the deepest match and its clickable ancestor
+                    // so clickableFirst() can prefer the interactive element.
+                    listOf(currentClickableAncestor, node)
                 } else {
-                    emptyList()
+                    listOf(node)
                 }
-            }.distinct()
+            } else {
+                emptyList()
+            }
         }
     }
 
     fun css(maestro: Maestro, cssSelector: String): ElementFilter {
         return { nodes ->
-            val matchingNodes = runBlocking { maestro.findElementsByOnDeviceQuery(
+            val matchingNodes = maestro.findElementsByOnDeviceQuery(
                 timeoutMs = 5000,
                 query = OnDeviceElementQuery.Css(css = cssSelector),
-            ) }?.elements?.map { it.treeNode } ?: emptyList()
+            )?.elements?.map { it.treeNode } ?: emptyList()
 
             nodes.filter { node ->
                 matchingNodes.any { it == node }

@@ -36,8 +36,7 @@ class LocalXCTestInstaller(
     val reinstallDriver: Boolean = true,
     private val iOSDriverConfig: IOSDriverConfig,
     private val deviceController: IOSDevice,
-    private val tempFileHandler: TempFileHandler = TempFileHandler(),
-    private val logsDir: File,
+    private val tempFileHandler: TempFileHandler = TempFileHandler()
 ) : XCTestInstaller {
 
     private val logger = LoggerFactory.getLogger(LocalXCTestInstaller::class.java)
@@ -209,8 +208,7 @@ class LocalXCTestInstaller(
                 deviceId = this.deviceId,
                 xcTestRunFilePath = buildProducts.xctestRunPath.absolutePath,
                 port = defaultPort,
-                snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews,
-                logsDir = logsDir,
+                snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews
             )
             logger.info("[Done] Running XcUITest with `xcodebuild test-without-building`")
         }
@@ -224,8 +222,7 @@ class LocalXCTestInstaller(
                 LocalIOSDeviceController.launchRunner(
                     deviceId = deviceId,
                     port = defaultPort,
-                    snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews,
-                    logsDir = logsDir,
+                    snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews
                 )
             }
             IOSDeviceType.SIMULATOR -> {
@@ -233,8 +230,7 @@ class LocalXCTestInstaller(
                 localSimulatorUtils.launchUITestRunner(
                     deviceId = deviceId,
                     port = defaultPort,
-                    snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews,
-                    logsDir = logsDir,
+                    snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews
                 )
             }
         }

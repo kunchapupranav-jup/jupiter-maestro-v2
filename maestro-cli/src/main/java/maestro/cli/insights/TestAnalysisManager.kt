@@ -48,11 +48,7 @@ class TestAnalysisManager(private val apiUrl: String, private val apiKey: String
             return 0;
         }
 
-        return CloudInteractor(
-            client = apiClient,
-            appFileValidator = { null },
-            workspaceValidator = maestro.orchestra.validation.WorkspaceValidator(),
-        ).analyze(
+        return CloudInteractor(apiClient).analyze(
             apiKey = apiKey,
             debugFiles = debugFiles,
             debugOutputPath = debugOutputPath

@@ -1,9 +1,13 @@
-Incorrect Command Format: launchApp at /tmp/WorkspaceExecutionPlannerErrorsTest_workspace/workspace/Flow.yaml:3:13
+> Incorrect Command Format: launchApp
 
-       1 | appId: com.example.app
-       2 | ---
-  >    3 | - launchApp:
-                       ^
-       4 | 
-
-  The command `launchApp` requires additional options.
+/tmp/WorkspaceExecutionPlannerErrorsTest_workspace/workspace/Flow.yaml:3
+╭──────────────────────────────────────────────────────────╮
+│ 1 | appId: com.example.app                               │
+│ 2 | ---                                                  │
+│ 3 | - launchApp:                                         │
+│                 ^                                        │
+│ ╭──────────────────────────────────────────────────────╮ │
+│ │ The command `launchApp` requires additional options. │ │
+│ ╰──────────────────────────────────────────────────────╯ │
+│ 4 |                                                      │
+╰──────────────────────────────────────────────────────────╯

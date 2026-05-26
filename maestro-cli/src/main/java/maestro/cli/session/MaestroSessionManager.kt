@@ -33,7 +33,7 @@ import maestro.cli.driver.RealIOSDeviceDriver
 import maestro.cli.util.PrintUtils
 import maestro.device.Platform
 import maestro.utils.CliInsights
-import maestro.cli.report.TestDebugReporter
+import maestro.utils.SocketUtils
 import maestro.cli.util.ScreenReporter
 import maestro.drivers.AndroidDriver
 import maestro.drivers.IOSDriver
@@ -59,9 +59,16 @@ object MaestroSessionManager {
     private const val defaultHost = "localhost"
     private const val defaultXctestHost = "127.0.0.1"
     private const val defaultXcTestPort = 22087
+    private const val defaultAndroidDriverPort = 7001
 
     private val executor = Executors.newScheduledThreadPool(1)
     private val logger = LoggerFactory.getLogger(MaestroSessionManager::class.java)
+
+    private fun defaultDriverHostPort(platform: Platform?): Int = when (platform) {
+        Platform.IOS -> defaultXcTestPort
+        Platform.ANDROID -> defaultAndroidDriverPort
+        else -> defaultAndroidDriverPort
+    }
 
 
     fun <T> newSession(
@@ -85,18 +92,16 @@ object MaestroSessionManager {
             driverHostPort = driverHostPort,
             deviceId = deviceId,
             teamId = teamId,
-            platform = if(!platform.isNullOrEmpty()) Platform.fromString(platform) else null,
+            platform = Platform.fromString(platform),
             deviceIndex = deviceIndex,
         )
         val sessionId = UUID.randomUUID().toString()
-        val effectiveDeviceId = selectedDevice.device?.instanceId
-            ?: selectedDevice.deviceId
-            ?: sessionId // fallback: use session UUID as unique device key when no device ID is available
 
         val heartbeatFuture = executor.scheduleAtFixedRate(
             {
                 try {
-                    SessionStore.default.heartbeat(sessionId, selectedDevice.platform, effectiveDeviceId)
+                    Thread.sleep(1000) // Add a 1-second delay here for fixing race condition
+                    SessionStore.heartbeat(sessionId, selectedDevice.platform)
                 } catch (e: Exception) {
                     logger.error("Failed to record heartbeat", e)
                 }
@@ -106,15 +111,15 @@ object MaestroSessionManager {
             TimeUnit.SECONDS
         )
 
+        val hasNonDefaultPort = driverHostPort != null && driverHostPort != defaultDriverHostPort(selectedDevice.platform)
         val session = createMaestro(
             selectedDevice = selectedDevice,
-            connectToExistingSession = if (isStudio) {
+            connectToExistingSession = if (isStudio || hasNonDefaultPort) {
                 false
             } else {
-                SessionStore.default.hasActiveSessionForDevice(
+                SessionStore.hasActiveSessions(
                     sessionId,
-                    selectedDevice.platform,
-                    effectiveDeviceId
+                    selectedDevice.platform
                 )
             },
             isStudio = isStudio,
@@ -126,9 +131,9 @@ object MaestroSessionManager {
         )
         Runtime.getRuntime().addShutdownHook(thread(start = false) {
             heartbeatFuture.cancel(true)
-            SessionStore.default.delete(sessionId, selectedDevice.platform, effectiveDeviceId)
+            SessionStore.delete(sessionId, selectedDevice.platform)
             runCatching { ScreenReporter.reportMaxDepth() }
-            if (SessionStore.default.shouldCloseSession(selectedDevice.platform, effectiveDeviceId)) {
+            if (SessionStore.activeSessions().isEmpty()) {
                 session.close()
             }
         })
@@ -236,7 +241,6 @@ object MaestroSessionManager {
                     driverHostPort,
                     !connectToExistingSession,
                     reinstallDriver,
-                    selectedDevice.deviceId,
                 ),
                 device = null,
             )
@@ -245,7 +249,7 @@ object MaestroSessionManager {
                 maestro = pickIOSDevice(
                     deviceId = selectedDevice.deviceId,
                     openDriver = !connectToExistingSession,
-                    driverHostPort = driverHostPort ?: defaultXcTestPort,
+                    driverHostPort = driverHostPort ?: SocketUtils.findAvailablePort(defaultXcTestPort),
                     reinstallDriver = reinstallDriver,
                     platformConfiguration = platformConfiguration,
                 ),
@@ -285,13 +289,9 @@ object MaestroSessionManager {
         driverHostPort: Int?,
         openDriver: Boolean,
         reinstallDriver: Boolean,
-        deviceId: String? = null,
     ): Maestro {
         val dadb = if (port != null) {
             Dadb.create(host ?: defaultHost, port)
-        } else if (deviceId != null) {
-            Dadb.list(host = host ?: defaultHost).find { it.toString() == deviceId }
-                ?: error("No Android device found with id '$deviceId' on host '${host ?: defaultHost}'")
         } else {
             Dadb.discover(host ?: defaultHost)
                 ?: createAdbServerDadb()
@@ -417,8 +417,7 @@ object MaestroSessionManager {
             deviceType = iOSDeviceType,
             iOSDriverConfig = iOSDriverConfig,
             deviceController = deviceController,
-            tempFileHandler = tempFileHandler,
-            logsDir = TestDebugReporter.getDebugOutputPath().toFile(),
+            tempFileHandler = tempFileHandler
         )
 
         val xcTestDriverClient = XCTestDriverClient(

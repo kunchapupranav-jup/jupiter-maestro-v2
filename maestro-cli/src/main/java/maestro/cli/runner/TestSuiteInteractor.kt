@@ -7,19 +7,17 @@ import maestro.device.Device
 import maestro.cli.model.FlowStatus
 import maestro.cli.model.TestExecutionSummary
 import maestro.cli.report.SingleScreenFlowAIOutput
+import maestro.cli.report.CommandDebugMetadata
 import maestro.cli.report.FlowAIOutput
+import maestro.cli.report.FlowDebugOutput
 import maestro.cli.report.TestDebugReporter
 import maestro.cli.report.TestSuiteReporter
-import maestro.cli.util.FileUtils.toCwdRelativeOrAbsoluteString
 import maestro.cli.util.PrintUtils
 import maestro.cli.util.TimeUtils
 import maestro.cli.view.ErrorViewUtils
 import maestro.cli.view.TestSuiteStatusView
 import maestro.cli.view.TestSuiteStatusView.TestSuiteViewModel
 import maestro.orchestra.Orchestra
-import maestro.orchestra.debug.CommandDebugMetadata
-import maestro.orchestra.debug.CommandStatus
-import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.util.Env.withEnv
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.orchestra.yaml.YamlCommandReader
@@ -183,7 +181,6 @@ class TestSuiteInteractor(
 
         val flowTimeMillis = measureTimeMillis {
             try {
-                var commandSequenceNumber = 0
                 val orchestra = Orchestra(
                     maestro = maestro,
                     screenshotsDir = testOutputDir?.resolve("screenshots"),
@@ -191,8 +188,7 @@ class TestSuiteInteractor(
                         logger.info("${shardPrefix}${command.description()} RUNNING")
                         debugOutput.commands[command] = CommandDebugMetadata(
                             timestamp = System.currentTimeMillis(),
-                            status = CommandStatus.RUNNING,
-                            sequenceNumber = commandSequenceNumber++
+                            status = CommandStatus.RUNNING
                         )
                     },
                     onCommandComplete = { _, command ->
@@ -302,7 +298,6 @@ class TestSuiteInteractor(
             first = TestExecutionSummary.FlowResult(
                 name = flowName,
                 fileName = flowFile.nameWithoutExtension,
-                filePath = flowFile.toPath().toCwdRelativeOrAbsoluteString(),
                 status = flowStatus,
                 failure = if (flowStatus == FlowStatus.ERROR) {
                     TestExecutionSummary.Failure(
@@ -311,7 +306,6 @@ class TestSuiteInteractor(
                 } else null,
                 duration = flowDuration,
                 properties = maestroConfig?.properties,
-                tags = maestroConfig?.tags,
                 steps = steps,
             ),
             second = aiOutput,

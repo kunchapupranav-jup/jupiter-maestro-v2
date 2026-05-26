@@ -39,6 +39,7 @@ import maestro.cli.analytics.WorkspaceRunStartedEvent
 import maestro.device.Device
 import maestro.device.DeviceService
 import maestro.cli.model.TestExecutionSummary
+import maestro.cli.report.AssertionSummaryHtmlReporter
 import maestro.cli.report.ReportFormat
 import maestro.cli.report.ReporterFactory
 import maestro.cli.report.TestDebugReporter
@@ -48,7 +49,6 @@ import maestro.cli.runner.resultview.AnsiResultView
 import maestro.cli.runner.resultview.PlainTextResultView
 import maestro.cli.session.MaestroSessionManager
 import maestro.cli.util.CiUtils
-import maestro.cli.util.isPortAvailable
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.FileUtils.isWebFlow
 import maestro.cli.util.PrintUtils
@@ -64,6 +64,7 @@ import maestro.cli.promotion.PromotionStateManager
 import maestro.orchestra.error.ValidationError
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner.ExecutionPlan
+import maestro.utils.SocketUtils
 import maestro.utils.isSingleFile
 import okio.sink
 import org.slf4j.LoggerFactory
@@ -72,8 +73,8 @@ import picocli.CommandLine.Option
 import java.io.File
 import java.nio.file.Path
 import java.time.LocalDate
-import java.net.ServerSocket
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.absolutePathString
 import kotlin.math.roundToInt
 import maestro.device.Platform
@@ -142,6 +143,12 @@ class TestCommand : Callable<Int> {
 
     @Option(names = ["--output"])
     private var output: File? = null
+
+    @Option(
+        names = ["--assertion-report"],
+        description = ["Generate an assertion-summary.html file with pass/fail counts for every assertion step"],
+    )
+    private var assertionReport: Boolean = false
 
     @Option(
         names = ["--debug-output"],
@@ -227,13 +234,11 @@ class TestCommand : Callable<Int> {
         description = ["Device ID to run on explicitly, can be a comma separated list of IDs: --device \"Emulator_1,Emulator_2\" "],
     )
     var deviceId: String? = null
-
-    @Option(names = ["--driver-host-port"], hidden = true)
-    var driverHostPort: Int? = null
-
+    
     @CommandLine.Spec
     lateinit var commandSpec: CommandLine.Model.CommandSpec
 
+    private val usedPorts = ConcurrentHashMap<Int, Boolean>()
     private val logger = LoggerFactory.getLogger(TestCommand::class.java)
 
     internal fun executionPlanIncludesWebFlow(plan: ExecutionPlan): Boolean {
@@ -493,7 +498,7 @@ class TestCommand : Callable<Int> {
 
             val isReplicatingSingleFile = shardAll != null && effectiveShards > 1 && flowFiles.isSingleFile
             val isMultipleFiles = flowFiles.isSingleFile.not()
-            val isAskingForReport = format != ReportFormat.NOOP
+            val isAskingForReport = format != ReportFormat.NOOP || assertionReport
             if (isMultipleFiles || isAskingForReport || isReplicatingSingleFile) {
                 if (continuous) {
                     throw CommandLine.ParameterException(
@@ -535,18 +540,13 @@ class TestCommand : Callable<Int> {
         }
     }
 
-    private fun selectPort(effectiveShards: Int): Int {
-        val userPort = driverHostPort ?: parent?.driverHostPort
-        if (userPort != null) {
-            if (!isPortAvailable(userPort)) {
-                throw CliError("Requested driver host port $userPort is not available")
-            }
-            return userPort
-        }
-        // Let the OS pick an available port. ServerSocket(0) guarantees no
-        // collision — simpler than scanning a fixed range.
-        return ServerSocket(0).use { it.localPort }
-    }
+    private fun selectPort(effectiveShards: Int): Int =
+        if (effectiveShards == 1) SocketUtils.findAvailablePort(7001)
+        else (7001..7128).shuffled().find { port ->
+            usedPorts.putIfAbsent(port, true) == null && try {
+                java.net.ServerSocket(port).use { true }
+            } catch (e: Exception) { false }
+        } ?: error("No available ports found")
 
     private fun runSingleFlow(
         maestro: Maestro,
@@ -558,7 +558,7 @@ class TestCommand : Callable<Int> {
     ): Triple<Int, Int, Nothing?> {
         val resultView =
             if (DisableAnsiMixin.ansiEnabled) {
-                AnsiResultView()
+                AnsiResultView(useEmojis = !EnvUtils.isWindows())
             } else {
                 PlainTextResultView()
             }
@@ -625,7 +625,7 @@ class TestCommand : Callable<Int> {
             device = device,
             shardIndex = if (chunkPlans.size == 1) null else shardIndex,
             reporter = ReporterFactory.buildReporter(format, testSuiteName),
-            captureSteps = format == ReportFormat.HTML_DETAILED,
+            captureSteps = format == ReportFormat.HTML_DETAILED || assertionReport,
         ).runTestSuite(
             executionPlan = chunkPlans[shardIndex],
             env = env,
@@ -703,6 +703,19 @@ class TestCommand : Callable<Int> {
         }?.also { sink ->
             reporter.report(this, sink)
         }
+
+        // Generate assertion-summary.html only when --assertion-report flag is set.
+        if (assertionReport) {
+            val assertionFile = output
+                ?.let { File(it.parentFile ?: File("."), "assertion-summary.html") }
+                ?: File("assertion-summary.html")
+            runCatching {
+                AssertionSummaryHtmlReporter().report(this, assertionFile.sink())
+                println("Assertion summary written to: ${assertionFile.absolutePath}")
+            }.onFailure { e ->
+                println("Warning: could not write assertion-summary.html — ${e.message}")
+            }
+        }
     }
 
     private fun List<TestExecutionSummary>.mergeSummaries(): TestExecutionSummary? = reduceOrNull { acc, summary ->
@@ -710,7 +723,7 @@ class TestCommand : Callable<Int> {
             passed = acc.passed && summary.passed,
             suites = acc.suites + summary.suites,
             passedCount = sumOf { it.passedCount ?: 0 },
-            totalTests = sumOf { it.totalTests ?: 0 },
+            totalTests = sumOf { it.totalTests ?: 0 }
         )
     }
 

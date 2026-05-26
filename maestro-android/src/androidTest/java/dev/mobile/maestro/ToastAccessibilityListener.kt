@@ -29,7 +29,7 @@ object ToastAccessibilityListener : UiAutomation.OnAccessibilityEventListener {
                 AccessibilityNodeInfo()
             }
             toastNode = nodeInfo.apply {
-                text = accessibilityEvent.text.firstOrNull()?.toString() ?: ""
+                text = accessibilityEvent.text.first().toString()
                 className = Toast::class.jvmName
                 isVisibleToUser = true
                 viewIdResourceName = ""

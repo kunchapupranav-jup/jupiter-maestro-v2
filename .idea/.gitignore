@@ -28,5 +28,3 @@ kotlinc.xml
 vcs.xml
 
 copilot.data.migration.*
-
-libraries/

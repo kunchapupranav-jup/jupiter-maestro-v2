@@ -1,25 +1,14 @@
 package maestro.cli.runner.resultview
 
 import maestro.cli.runner.CommandState
-import maestro.orchestra.debug.CommandStatus
-import maestro.orchestra.CompositeCommand
+import maestro.cli.runner.CommandStatus
 import maestro.utils.Insight
 import maestro.utils.chunkStringByWordCount
 
 class PlainTextResultView: ResultView {
 
-    private val printed = mutableSetOf<String>()
-
-    private val terminalStatuses = setOf(
-        CommandStatus.COMPLETED,
-        CommandStatus.FAILED,
-        CommandStatus.SKIPPED,
-        CommandStatus.WARNED
-    )
-
-    private inline fun printOnce(key: String, block: () -> Unit) {
-        if (printed.add(key)) block()
-    }
+    private var currentStep = 0
+    private var renderStepCount = 0
 
     override fun setState(state: UiState) {
         when (state) {
@@ -33,88 +22,107 @@ class PlainTextResultView: ResultView {
     }
 
     private fun renderRunningState(state: UiState.Running) {
+        renderStepCount = 0
         renderRunningStatePlainText(state)
     }
 
+    private fun shouldPrintStep(): Boolean {
+        if (currentStep == renderStepCount) {
+            renderStepCount++
+            currentStep++
+            return true
+        }
+        renderStepCount++
+        return false
+    }
+
+    private fun registerStep(count: Int = 1) {
+        renderStepCount += count
+    }
+
     private fun renderRunningStatePlainText(state: UiState.Running) {
-        state.device?.let {
-            printOnce("device") { println("Running on ${state.device.description}") }
+        if (shouldPrintStep()) {
+            state.device?.let {
+                println("Running on ${state.device.description}")
+            }
         }
 
         if (state.onFlowStartCommands.isNotEmpty()) {
-            printOnce("onFlowStart") { println("  > On Flow Start") }
-            renderCommandsPlainText(state.onFlowStartCommands, prefix = "onFlowStart")
-        }
-
-        printOnce("flowName:${state.flowName}") { println(" > Flow ${state.flowName}") }
-
-        renderCommandsPlainText(state.commands, prefix = "main")
-
-        if (state.onFlowCompleteCommands.isNotEmpty()) {
-            printOnce("onFlowComplete") { println("  > On Flow Complete") }
-            renderCommandsPlainText(state.onFlowCompleteCommands, prefix = "onFlowComplete")
-        }
-    }
-
-    private fun renderCommandsPlainText(commands: List<CommandState>, indent: Int = 0, prefix: String = "") {
-        for ((index, command) in commands.withIndex()) {
-            renderCommandPlainText(command, indent, "$prefix:$index")
-        }
-    }
-
-    private fun renderCommandPlainText(command: CommandState, indent: Int, key: String) {
-        val c = command.command.asCommand()
-        if (c?.visible() == false) return
-
-        val desc = c?.description() ?: "Unknown command"
-        val pad = "  ".repeat(indent)
-
-        when (c) {
-            is CompositeCommand -> {
-                // Print start line once when command begins
-                if (command.status != CommandStatus.PENDING) {
-                    printOnce("$key:start") { println("$pad$desc...") }
-                }
-
-                // onFlowStart hooks
-                command.subOnStartCommands?.let { cmds ->
-                    printOnce("$key:onStart") { println("$pad  > On Flow Start") }
-                    renderCommandsPlainText(cmds, indent + 1, "$key:subOnStart")
-                }
-
-                // The actual sub-commands of the composite
-                command.subCommands?.let { cmds ->
-                    renderCommandsPlainText(cmds, indent + 1, "$key:sub")
-                }
-
-                // onFlowComplete hooks
-                command.subOnCompleteCommands?.let { cmds ->
-                    printOnce("$key:onComplete") { println("$pad  > On Flow Complete") }
-                    renderCommandsPlainText(cmds, indent + 1, "$key:subOnComplete")
-                }
-
-                // Print completion line once when it reaches a terminal status
-                if (command.status in terminalStatuses) {
-                    printOnce("$key:complete") { println("$pad$desc... ${status(command.status)}") }
-                }
+            if (shouldPrintStep()) {
+                println("  > On Flow Start")
             }
 
-            else -> {
-                // Simple command (tapOn, assertVisible, etc.)
-                when (command.status) {
-                    CommandStatus.RUNNING -> {
-                        printOnce("$key:start") { print("$pad$desc...") }
-                    }
+            renderCommandsPlainText(state.onFlowStartCommands)
+        }
 
-                    in terminalStatuses -> {
-                        printOnce("$key:start") { print("$pad$desc...") }
-                        printOnce("$key:complete") {
-                            println(" ${status(command.status)}")
-                            renderInsight(command.insight, indent + 1)
-                        }
-                    }
+        if (shouldPrintStep()) {
+            println(" > Flow ${state.flowName}")
+        }
 
-                    else -> {}
+        renderCommandsPlainText(state.commands)
+
+        if (state.onFlowCompleteCommands.isNotEmpty()) {
+            if (shouldPrintStep()) {
+                println("  > On Flow Complete")
+            }
+
+            renderCommandsPlainText(state.onFlowCompleteCommands)
+        }
+    }
+
+    private fun renderCommandsPlainText(commands: List<CommandState>, indent: Int = 0) {
+        for (command in commands) {
+            renderCommandPlainText(command, indent)
+        }
+    }
+
+    private fun renderCommandPlainText(command: CommandState, indent: Int) {
+        val c = command.command.asCommand()
+        if (c?.visible() == false) { return }
+
+        if (command.subCommands != null) {
+
+            if (shouldPrintStep()) {
+                println("  ".repeat(indent) + "${c?.description()}...")
+            }
+
+            if (command.subOnStartCommands != null) {
+                if (shouldPrintStep()) {
+                    println("  > On Flow Start")
+                }
+                renderCommandsPlainText(command.subOnStartCommands, indent = indent + 1)
+            }
+
+            renderCommandsPlainText(command.subCommands, indent = indent + 1)
+
+            if (command.subOnCompleteCommands != null) {
+                if (shouldPrintStep()) {
+                    println("  > On Flow Complete")
+                }
+                renderCommandsPlainText(command.subOnCompleteCommands, indent = indent + 1)
+            }
+
+            if (shouldPrintStep()) {
+                println("  ".repeat(indent) + "${c?.description()}... " + status(command.status))
+            }
+        } else {
+            when (command.status) {
+                CommandStatus.PENDING -> {
+                    registerStep(2)
+                }
+
+                CommandStatus.RUNNING -> {
+                    if (shouldPrintStep()) {
+                        print("  ".repeat(indent) + "${c?.description()}...")
+                    }
+                }
+
+                CommandStatus.COMPLETED, CommandStatus.FAILED, CommandStatus.SKIPPED, CommandStatus.WARNED -> {
+                    registerStep()
+                    if (shouldPrintStep()) {
+                        println(" " + status(command.status))
+                        renderInsight(command.insight, indent + 1)
+                    }
                 }
             }
         }

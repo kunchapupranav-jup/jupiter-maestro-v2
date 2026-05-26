@@ -1,13 +1,12 @@
 package maestro.orchestra.geo
 
-import kotlinx.coroutines.delay
 import maestro.Maestro
 import maestro.orchestra.TravelCommand
 import java.util.LinkedList
 
 object Traveller {
 
-    suspend fun travel(
+    fun travel(
         maestro: Maestro,
         points: List<TravelCommand.GeoPoint>,
         speedMPS: Double,
@@ -29,7 +28,7 @@ object Traveller {
         } while (pointsQueue.isNotEmpty())
     }
 
-    private suspend fun travel(
+    private fun travel(
         maestro: Maestro,
         start: TravelCommand.GeoPoint,
         end: TravelCommand.GeoPoint,
@@ -58,7 +57,7 @@ object Traveller {
             val longitude = sLon + (longitudeStep * i)
 
             maestro.setLocation(latitude.toString(), longitude.toString())
-            delay(timeToSleep)
+            Thread.sleep(timeToSleep)
         }
     }
 

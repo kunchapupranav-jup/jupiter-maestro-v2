@@ -1,10 +1,9 @@
 package maestro.cli.util
 
 import java.io.File
-import kotlinx.coroutines.runBlocking
 import maestro.Maestro
-import maestro.orchestra.debug.CommandStatus
-import maestro.orchestra.debug.FlowDebugOutput
+import maestro.cli.report.FlowDebugOutput
+import maestro.cli.runner.CommandStatus
 import okio.Buffer
 import okio.sink
 
@@ -22,7 +21,7 @@ object ScreenshotUtils {
             val out = File
                 .createTempFile("screenshot-${System.currentTimeMillis()}", ".png")
                 .also { it.deleteOnExit() } // save to another dir before exiting
-            runBlocking { maestro.takeScreenshot(out.sink(), false) }
+            maestro.takeScreenshot(out.sink(), false)
             debugOutput.screenshots.add(
                 FlowDebugOutput.Screenshot(
                     screenshot = out,
@@ -41,7 +40,7 @@ object ScreenshotUtils {
             val out = File
                 .createTempFile("screenshot-${status}-${System.currentTimeMillis()}", ".png")
                 .also { it.deleteOnExit() } // save to another dir before exiting
-            runBlocking { maestro.takeScreenshot(out.sink(), false) }
+            maestro.takeScreenshot(out.sink(), false)
             debugOutput.screenshots.add(
                 FlowDebugOutput.Screenshot(
                     screenshot = out,

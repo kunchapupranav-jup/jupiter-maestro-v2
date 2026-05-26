@@ -30,24 +30,10 @@ class JUnitTestSuiteReporter(
         tests = suite.flows.size,
         testCases = suite.flows
             .map { flow ->
-                // Combine flow properties and tags into a single properties list
-                val allProperties = mutableListOf<TestCaseProperty>()
-
-                // Add custom properties (excluding JUnit-specific reserved keys)
-                flow.properties?.filterKeys { it !in JUNIT_RESERVED_PROPERTY_KEYS }?.forEach { (key, value) ->
-                    allProperties.add(TestCaseProperty(key, value))
-                }
-
-                // Add tags as a comma-separated property
-                flow.tags?.takeIf { it.isNotEmpty() }?.let { tags ->
-                    allProperties.add(TestCaseProperty("tags", tags.joinToString(", ")))
-                }
-
                 TestCase(
-                    id = flow.properties?.get("junitId") ?: flow.name,
+                    id = flow.name,
                     name = flow.name,
-                    classname = flow.properties?.get("junitClassname") ?: flow.name,
-                    file = flow.filePath,
+                    classname = flow.name,
                     failure = flow.failure?.let { failure ->
                         Failure(
                             message = failure.message,
@@ -56,7 +42,7 @@ class JUnitTestSuiteReporter(
                     time = flow.duration?.toDouble(DurationUnit.SECONDS)?.toString(),
                     timestamp = flow.startTime?.let { millisToCurrentLocalDateTime(it) },
                     status = flow.status,
-                    properties = allProperties.takeIf { it.isNotEmpty() }
+                    properties = flow.properties?.map { TestCaseProperty(it.key, it.value) }
                 )
             }
     )
@@ -102,7 +88,6 @@ class JUnitTestSuiteReporter(
         @JacksonXmlProperty(isAttribute = true) val id: String,
         @JacksonXmlProperty(isAttribute = true) val name: String,
         @JacksonXmlProperty(isAttribute = true) val classname: String,
-        @JacksonXmlProperty(isAttribute = true) val file: String? = null,
         @JacksonXmlProperty(isAttribute = true) val time: String? = null,
         @JacksonXmlProperty(isAttribute = true) val timestamp: String? = null,
         @JacksonXmlProperty(isAttribute = true) val status: FlowStatus,
@@ -122,8 +107,6 @@ class JUnitTestSuiteReporter(
     )
 
     companion object {
-
-        private val JUNIT_RESERVED_PROPERTY_KEYS = setOf("junitId", "junitClassname")
 
         fun xml(testSuiteName: String? = null) = JUnitTestSuiteReporter(
             mapper = XmlMapper().apply {

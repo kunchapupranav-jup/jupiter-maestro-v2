@@ -123,7 +123,7 @@ class LocalIOSDevice(
         xcTestDevice.takeScreenshot(out, compressed)
     }
 
-    override fun startScreenRecording(out: Sink): IOSScreenRecording {
+    override fun startScreenRecording(out: Sink): Result<IOSScreenRecording, Throwable> {
         return deviceController.startScreenRecording(out)
     }
 

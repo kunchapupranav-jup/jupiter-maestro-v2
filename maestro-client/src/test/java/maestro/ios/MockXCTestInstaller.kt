@@ -6,7 +6,6 @@ import xcuitest.installer.XCTestInstaller
 
 class MockXCTestInstaller(
     private val simulator: Simulator,
-    private val port: Int = 22807,
 ) : XCTestInstaller {
 
     private var attempts = 0
@@ -17,7 +16,7 @@ class MockXCTestInstaller(
             assertThat(simulator.runningApps()).doesNotContain("dev.mobile.maestro-driver-iosUITests.xctrunner")
         }
         simulator.installXCTestDriver()
-        return XCTestClient("localhost", port)
+        return XCTestClient("localhost", 22807)
     }
 
     override fun uninstall(): Boolean {

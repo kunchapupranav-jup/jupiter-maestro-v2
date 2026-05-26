@@ -20,14 +20,12 @@
 package maestro.cli.command
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import kotlinx.coroutines.runBlocking
 import maestro.ElementFilter
 import maestro.Filters
 import maestro.cli.App
 import maestro.cli.DisableAnsiMixin
 import maestro.cli.ShowHelpMixin
 import maestro.cli.session.MaestroSessionManager
-import maestro.cli.util.studioDownloadUrlForCurrentOs
 import maestro.cli.view.red
 import maestro.orchestra.Orchestra
 import maestro.utils.StringUtils.toRegexSafe
@@ -75,7 +73,7 @@ class QueryCommand : Runnable {
         MaestroSessionManager.newSession(
             host = parent?.host,
             port = parent?.port,
-            driverHostPort = parent?.driverHostPort,
+            driverHostPort = null,
             deviceId = parent?.deviceId,
             platform = parent?.platform,
             teamId = appleTeamId,
@@ -97,11 +95,9 @@ class QueryCommand : Runnable {
                 )
             }
 
-            val elements = runBlocking {
-                session.maestro.allElementsMatching(
-                    Filters.intersect(filters)
-                )
-            }
+            val elements = session.maestro.allElementsMatching(
+                Filters.intersect(filters)
+            )
 
             val mapper = jacksonObjectMapper()
                 .writerWithDefaultPrettyPrinter()
@@ -113,7 +109,7 @@ class QueryCommand : Runnable {
                 )
             }
         }
-        System.err.println("This command is deprecated. Download the Maestro Studio desktop app instead: ${studioDownloadUrlForCurrentOs()}".red())
+        System.err.println("This command is deprecated. Use \"maestro studio\" instead.".red())
     }
 
 }

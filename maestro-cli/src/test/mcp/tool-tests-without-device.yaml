@@ -2,14 +2,19 @@
 tools:
   expected_tool_list:
     - list_devices
+    - start_device
+    - launch_app
     - take_screenshot
-    - run
-    - inspect_screen
+    - tap_on
+    - input_text
+    - back
+    - stop_app
+    - run_flow
+    - run_flow_files
+    - check_flow_syntax
+    - inspect_view_hierarchy
     - cheat_sheet
-    - open_maestro_viewer
-    - list_cloud_devices
-    - run_on_cloud
-    - get_cloud_run_status
+    - query_docs
 
   tests:
     - name: "List available devices"
@@ -20,22 +25,6 @@ tools:
         result:
           contains: "device"
 
-    - name: "List cloud devices"
-      tool: "list_cloud_devices"
-      params: {}
-      expect:
-        success: true
-        result:
-          contains: "supported_os"
-
-    - name: "Open Maestro Viewer (expect not running with --no-viewer)"
-      tool: "open_maestro_viewer"
-      params: {}
-      expect:
-        success: false
-        error:
-          contains: "Maestro Viewer is not running"
-
     - name: "Get Maestro cheat sheet (expect API key required)"
       tool: "cheat_sheet"
       params: {}
@@ -44,22 +33,42 @@ tools:
         error:
           contains: "MAESTRO_CLOUD_API_KEY"
 
-    - name: "Run on Cloud (expect API key required)"
-      tool: "run_on_cloud"
+    - name: "Query Maestro docs (expect API key required)"
+      tool: "query_docs"
       params:
-        app_file: "ignored.apk"
-        flows: "ignored.yaml"
+        question: "How do I tap on an element?"
       expect:
         success: false
         error:
           contains: "MAESTRO_CLOUD_API_KEY"
 
-    - name: "Get cloud run status (expect API key required)"
-      tool: "get_cloud_run_status"
+    - name: "Check valid flow syntax"
+      tool: "check_flow_syntax"
       params:
-        upload_id: "deadbeef"
-        project_id: "deadbeef"
+        flow_yaml: |
+          appId: com.apple.mobilesafari
+          ---
+          - tapOn: "Search"
+          - inputText: "hello world"
       expect:
-        success: false
-        error:
-          contains: "MAESTRO_CLOUD_API_KEY"
+        success: true
+        result:
+          contains: "valid"
+
+    - name: "Check invalid flow syntax"
+      tool: "check_flow_syntax"
+      params:
+        flow_yaml: "invalid[yaml"
+      expect:
+        success: true
+        result:
+          contains: "invalid"
+
+    - name: "Start iOS device"
+      tool: "start_device"
+      params:
+        platform: "ios"
+      expect:
+        success: true
+        result:
+          contains: "device_id"

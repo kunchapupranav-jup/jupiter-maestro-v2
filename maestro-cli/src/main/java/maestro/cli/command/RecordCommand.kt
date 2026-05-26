@@ -19,7 +19,6 @@
 
 package maestro.cli.command
 
-import kotlinx.coroutines.runBlocking
 import maestro.cli.App
 import maestro.cli.CliError
 import maestro.cli.DisableAnsiMixin
@@ -131,7 +130,7 @@ class RecordCommand : Callable<Int> {
         return MaestroSessionManager.newSession(
             host = parent?.host,
             port = parent?.port,
-            driverHostPort = parent?.driverHostPort,
+            driverHostPort = null,
             deviceId = deviceId,
             teamId = appleTeamId,
             platform = parent?.platform,
@@ -150,7 +149,7 @@ class RecordCommand : Callable<Int> {
                 val resultView = AnsiResultView()
                 val screenRecording = kotlin.io.path.createTempFile(suffix = ".mp4").toFile()
                 val exitCode = screenRecording.sink().use { out ->
-                    runBlocking { maestro.startScreenRecording(out) }.use {
+                    maestro.startScreenRecording(out).use {
                         TestRunner.runSingle(
                             maestro,
                             device,

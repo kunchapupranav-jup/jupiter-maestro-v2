@@ -19,7 +19,7 @@
 
 package maestro.orchestra
 
-import maestro.device.DeviceOrientation
+import maestro.DeviceOrientation
 import maestro.KeyCode
 import maestro.Point
 import maestro.ScrollDirection
@@ -28,19 +28,7 @@ import maestro.TapRepeat
 import maestro.js.JsEngine
 import maestro.orchestra.util.Env.evaluateScripts
 import com.fasterxml.jackson.annotation.JsonIgnore
-import maestro.MaestroException
-import java.nio.file.Path
 import net.datafaker.Faker
-
-internal fun parseTimeoutMs(timeout: String, commandDescription: String): Long {
-    return try {
-        timeout.replace("_", "").toLong()
-    } catch (e: NumberFormatException) {
-        throw MaestroException.InvalidCommand(
-            "Invalid timeout value '$timeout' in '$commandDescription'. Timeout must be a number of milliseconds."
-        )
-    }
-}
 
 sealed interface Command {
 
@@ -124,7 +112,11 @@ data class ScrollUntilVisibleCommand(
     override val optional: Boolean = false,
 ) : Command {
 
-    val visibilityPercentageNormalized = (visibilityPercentage / 100).toDouble()
+    // Use floating-point division to avoid Kotlin integer truncation:
+    // (50 / 100).toDouble() = 0.0 (wrong), 50 / 100.0 = 0.5 (correct).
+    // Subtract a small epsilon so 1–2px off-screen boundary imprecision
+    // (e.g. element 99.5% visible at visibilityPercentage=100) still passes.
+    val visibilityPercentageNormalized = (visibilityPercentage / 100.0) - 0.01
 
     override val originalDescription: String
         get() {
@@ -152,8 +144,7 @@ data class ScrollUntilVisibleCommand(
     }
 
     private fun String.timeoutToMillis(): String {
-        val millis = parseTimeoutMs(this, this@ScrollUntilVisibleCommand.description())
-        return if (millis < 0) {
+        return if (this.toLong() < 0) {
             DEFAULT_TIMEOUT_IN_MILLIS
         } else this
     }
@@ -429,7 +420,7 @@ data class AssertConditionCommand(
 ) : Command {
 
     fun timeoutMs(): Long? {
-        return timeout?.let { parseTimeoutMs(it, description()) }
+        return timeout?.replace("_", "")?.toLong()
     }
 
     override val originalDescription: String
@@ -494,7 +485,6 @@ data class AssertScreenshotCommand(
     val cropOn: ElementSelector? = null,
     override val optional: Boolean = false,
     override val label: String? = null,
-    @field:JsonIgnore val flowPath: Path? = null,
 ) : Command {
     override val originalDescription: String
         get() {
@@ -789,7 +779,7 @@ data class InputRandomCommand(
             InputRandomType.NUMBER -> faker.number().randomNumber(finalLength).toString()
             InputRandomType.TEXT -> faker.text().text(finalLength)
             InputRandomType.TEXT_EMAIL_ADDRESS -> faker.internet().emailAddress()
-            InputRandomType.TEXT_PERSON_NAME -> faker.name().firstName() + ' ' + faker.name().lastName()
+            InputRandomType.TEXT_PERSON_NAME -> faker.name().name()
             InputRandomType.TEXT_CITY_NAME -> faker.address().cityName()
             InputRandomType.TEXT_COUNTRY_NAME -> faker.address().country()
             InputRandomType.TEXT_COLOR -> faker.color().name()
@@ -866,20 +856,10 @@ data class SetLocationCommand(
 }
 
 data class SetOrientationCommand(
-    val orientation: String,
+    val orientation: DeviceOrientation,
     override val label: String? = null,
     override val optional: Boolean = false,
 ) : Command {
-
-    constructor(
-        orientation: DeviceOrientation,
-        label: String? = null,
-        optional: Boolean = false,
-    ) : this(
-        orientation = orientation.name,
-        label = label,
-        optional = optional
-    )
 
     override val originalDescription: String
         get() = "Set orientation ${orientation}"
@@ -888,23 +868,8 @@ data class SetOrientationCommand(
         return label ?: "Set orientation ${orientation}"
     }
 
-    fun resolvedOrientation(): DeviceOrientation {
-        return DeviceOrientation.getByName(orientation)
-            ?: error("Unknown orientation: $orientation")
-    }
-
     override fun evaluateScripts(jsEngine: JsEngine): SetOrientationCommand {
-        val evaluatedOrientation = orientation.evaluateScripts(jsEngine)
-        val validOrientations = DeviceOrientation.entries
-        val resolved = DeviceOrientation.getByName(evaluatedOrientation)
-            ?: error(
-                "Unknown orientation: $evaluatedOrientation. Valid orientations are: $validOrientations \n" +
-                    "(case insensitive, underscores optional, e.g 'landscape_left', 'landscapeLeft', and 'LANDSCAPE_LEFT' are all valid)"
-            )
-        return copy(
-            orientation = resolved.name,
-            label = label?.evaluateScripts(jsEngine)
-        )
+        return this
     }
 }
 
@@ -1014,7 +979,6 @@ data class RunScriptCommand(
     val condition: Condition?,
     override val label: String? = null,
     override val optional: Boolean = false,
-    val scriptDir: String? = null, // Parent dir of the script file; JS uses it for relative paths (e.g. multipartForm). Null if not from YAML.
 ) : Command {
 
     override val originalDescription: String
@@ -1036,29 +1000,16 @@ data class RunScriptCommand(
 }
 
 data class WaitForAnimationToEndCommand(
-    val timeout: String?,
+    val timeout: Long?,
     override val label: String? = null,
     override val optional: Boolean = false,
 ) : Command {
 
     override val originalDescription: String
-        get() {
-            var description = "Wait for animation to end"
-            timeout?.let {
-                description += " within $it ms"
-            }
-            return description
-        }
+        get() = "Wait for animation to end"
 
-    private fun String.timeoutToMillis(): String? {
-        return if (this.toLong() < 0) {
-            null
-        } else this
-    }
     override fun evaluateScripts(jsEngine: JsEngine): Command {
-        return copy(
-            timeout = timeout?.evaluateScripts(jsEngine)?.timeoutToMillis()
-        )
+        return this
     }
 }
 
